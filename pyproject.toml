@@ -1,0 +1,16 @@
+[project]
+name = "taskflow-api"
+version = "1.0.0"
+description = "API FastAPI fil rouge pour le module R5.Real.07 (CI/CD & Conteneurs)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
