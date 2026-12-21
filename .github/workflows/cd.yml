@@ -1,0 +1,127 @@
+name: CD — Publication GHCR, Déploiement & Rollback
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "Tag existant dans GHCR à redéployer (ex: 1.0.0). Laisser vide pour un build normal."
+        required: false
+        default: ""
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_REPO: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    name: Build & Push vers GHCR
+    if: ${{ inputs.rollback_tag == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connexion à GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Générer les métadonnées et tags Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Construire et pousser l'image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Déterminer le tag à déployer
+        id: resolve
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-and-smoke-test:
+    name: Déploiement & Smoke test
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: ${{ always() && (needs.build-and-push.result == 'success' || inputs.rollback_tag != '') }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connexion à GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Résoudre l'image cible (déploiement ou rollback)
+        id: target
+        run: |
+          IMAGE_LOWER=$(echo "${IMAGE_REPO}" | tr '[:upper:]' '[:lower:]')
+          TAG="${{ inputs.rollback_tag || needs.build-and-push.outputs.image_tag }}"
+          echo "image=${REGISTRY}/${IMAGE_LOWER}:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Déploiement de l'image : ${REGISTRY}/${IMAGE_LOWER}:${TAG}"
+
+      # Mode B (autonome dans le runner) — déployer la stack prod simulée et tester.
+      # Pour le Mode A (VM SSH), remplacer ces étapes par appleboy/ssh-action exécutant
+      # `docker compose -f compose.yaml -f compose.prod.yaml pull api && up -d`.
+      - name: Démarrer la stack de production avec l'image GHCR
+        env:
+          IMAGE_NAME: ${{ steps.target.outputs.image }}
+          APP_VERSION: ${{ steps.target.outputs.version }}
+          POSTGRES_DB: taskflow
+          POSTGRES_USER: taskflow
+          POSTGRES_PASSWORD: prod-smoke-password
+        run: |
+          docker compose -f compose.yaml -f compose.prod.yaml pull api
+          docker compose -f compose.yaml -f compose.prod.yaml up -d
+
+      - name: Smoke test post-déploiement
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8000/health; then
+              echo " -> API healthy"
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://localhost:8000/health | grep -q '"status":"ok"'
+          curl -sf http://localhost:8000/version
+          curl -sf -X POST http://localhost:8000/tasks \
+            -H "Content-Type: application/json" \
+            -d '{"title": "Smoke test CD"}'
+          curl -sf http://localhost:8000/tasks | grep -q "Smoke test CD"
+
+      - name: Nettoyer l'environnement de smoke test
+        if: always()
+        run: docker compose -f compose.yaml -f compose.prod.yaml down -v
