@@ -1,0 +1,10 @@
+# Surcharge production : à utiliser avec
+# docker compose -f compose.yaml -f compose.prod.yaml up -d
+services:
+  db:
+    restart: unless-stopped
+
+  api:
+    image: ${IMAGE_NAME:?IMAGE_NAME doit être défini (ex. ghcr.io/user/repo:1.0.0)}
+    build: !reset null
+    restart: unless-stopped

@@ -1,0 +1,28 @@
+# Contrôle de version
+.git
+.gitignore
+
+# Environnements virtuels et artefacts Python
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+
+# Caches de tests et couverture
+.pytest_cache
+.coverage
+htmlcov
+coverage.xml
+
+# Secrets, variables d'environnement et bases de données locales
+.env
+.env.*
+**/*.db
+**/*.sqlite3
+
+# Documentation et fichiers système / éditeurs
+README.md
+**/.DS_Store
+.vscode
+.idea
