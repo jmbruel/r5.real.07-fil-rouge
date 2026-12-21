@@ -1,4 +1,3 @@
-import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -29,7 +28,7 @@ app = FastAPI(
 @app.get("/health", tags=["system"])
 def health(db: Session = Depends(get_db)) -> dict[str, str]:  # noqa: B008
     db.execute(text("SELECT 1"))
-    return {"status": "ko", "database": "reachable"}
+    return {"status": "ok", "database": "reachable"}
 
 
 @app.get("/version", tags=["system"])
